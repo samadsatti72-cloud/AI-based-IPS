@@ -56,8 +56,8 @@ The current level is a metric and is shown on the dashboard.
 
 | Endpoint | Meaning | Used by |
 |---|---|---|
-| `/healthz` (liveness) | Process is running | Orchestrator restarts if failing |
-| `/readyz` (readiness) | Dependencies reachable and model loaded | Load balancer sends traffic only if ready |
+| `/__ips/healthz` (liveness) | Process is running | Orchestrator restarts if failing |
+| `/__ips/readyz` (readiness) | Dependencies reachable and model loaded | Load balancer sends traffic only if ready |
 | `/metrics` | Prometheus metrics | Monitoring |
 
 Readiness checks must be cheap and must not themselves overload dependencies.

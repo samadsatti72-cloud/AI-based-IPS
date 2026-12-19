@@ -1,0 +1,49 @@
+# Slice 0 and 1: demo app + interceptor. More services arrive with later slices.
+# Ports are bound to 127.0.0.1 on purpose. Change only if you understand the exposure.
+services:
+  demo-app:
+    build:
+      context: .
+      dockerfile: demo_app/Dockerfile
+    environment:
+      DEMO_APP_HOST: 0.0.0.0          # inside the isolated network only
+      DEMO_APP_ALLOW_REMOTE: "1"
+    ports:
+      - "127.0.0.1:8001:8000"          # UNPROTECTED side of the demo, localhost only
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  proxy:
+    build:
+      context: .
+      dockerfile: interceptor/Dockerfile
+    environment:
+      UPSTREAM_URL: http://demo-app:8000
+      MODE: ${MODE:-learning}
+      EVENTS_DB_PATH: /data/events.sqlite3
+      HOST: 0.0.0.0
+      PORT: "8080"
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+    ports:
+      - "127.0.0.1:8080:8080"          # PROTECTED side of the demo, localhost only
+    volumes:
+      - ips-data:/data
+    depends_on:
+      demo-app:
+        condition: service_healthy
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/__ips/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+networks:
+  internal: {}
+
+volumes:
+  ips-data: {}

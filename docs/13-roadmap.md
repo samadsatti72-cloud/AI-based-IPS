@@ -4,8 +4,8 @@ Each slice: branch, build, test, commit, tag. Work starts only when the project 
 
 | Slice | Deliverable | Done when |
 |---|---|---|
-| 0 | Repo, Docker Compose, small vulnerable demo app | Demo app runs and is reachable through the proxy |
-| 1 | Interceptor + logging in Learning mode | Requests captured and stored with masked payloads |
+| 0 | Repo, Docker Compose, small vulnerable demo app | Demo app runs and is reachable through the proxy. **Status: done (v0.1.0)** |
+| 1 | Interceptor + logging in Learning mode | Requests captured and stored with masked payloads. **Status: done (v0.1.0)** |
 | 2 | Feature extraction + signature rules for SQLi and XSS | Known payloads detected in unit tests |
 | 3 | First ML model (XGBoost on CSIC 2010) + scoring endpoint | Meets metric targets on the test set |
 | 4 | Response engine: allow, block, temporary IP block, allowlist, expiry | SQLi on the demo app is blocked automatically |

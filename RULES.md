@@ -51,7 +51,7 @@ docs/          design documents
 
 ## 5. Code constraints
 
-- Type hints on all Python functions. Lint with ruff, format with black.
+- Type hints on all Python functions. Lint and format with ruff (`ruff check .` and `ruff format .`).
 - Each module has unit tests before the slice is marked done.
 - No new dependency without a one-line justification in the PR or commit message.
 - Public functions have docstrings that state inputs, outputs, and failure behavior.

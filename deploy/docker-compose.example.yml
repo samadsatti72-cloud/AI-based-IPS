@@ -17,7 +17,7 @@ services:
       resources:
         limits: { cpus: "1.0", memory: 512M }
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/healthz"]
+      test: ["CMD", "curl", "-f", "http://localhost:8080/__ips/healthz"]
       interval: 5s
       timeout: 2s
       retries: 3

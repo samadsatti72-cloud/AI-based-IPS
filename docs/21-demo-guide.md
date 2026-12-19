@@ -140,7 +140,7 @@ Each attack script takes the target URL as an argument, refuses to run against n
 | Everything blocked | Threshold too low or bad model | Switch to Detect; roll back model |
 | Dashboard empty | Event writer or database issue | Check `docker compose logs api`; run seed script |
 | High latency | Heavy model enabled or small machine | Disable explanations for the demo; close other apps |
-| Can't reach `:8080` | Proxy not ready | `curl /readyz`; restart proxy |
+| Can't reach `:8080` | Proxy not ready | `curl /__ips/readyz`; restart proxy |
 | Attacker IP shows as the Docker gateway | Real client IP not passed | Check `TRUSTED_PROXIES` and network mode |
 
 ## 9. Backup plan

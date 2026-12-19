@@ -57,7 +57,7 @@ Clients -> [ L4/L7 Load balancer (HAProxy or Nginx) ]
 
 Key points:
 - Proxy and scoring workers hold no state. All shared state (client counters, blocklists, rate-limit windows) lives in Redis so any instance gives the same verdict.
-- Load balancer health checks call `/healthz` on each proxy and remove failed nodes.
+- Load balancer health checks call `/__ips/healthz` on each proxy and remove failed nodes.
 - Example configs: `deploy/haproxy/haproxy.cfg.example` and `deploy/nginx/ips-lb.conf.example`.
 - Pass the real client IP using `X-Forwarded-For` or PROXY protocol, and trust it only from the load balancer's address (see docs/20).
 
@@ -97,7 +97,7 @@ All config through environment variables (`.env.example` lists them). Validate a
 3. Open only ports 80 and 443 (and SSH from your own IP).
 4. Clone the repo, copy `.env.example` to `.env`, fill secrets with long random values.
 5. Point a domain at the VM. Configure Caddy or Nginx for HTTPS (Let's Encrypt).
-6. `docker compose up -d`. Check `docker compose ps` and `/healthz` on each service.
+6. `docker compose up -d`. Check `docker compose ps` and `/__ips/healthz` on each service.
 7. Run migrations. Create the first admin user and enable MFA.
 8. Start in **Learning mode**. Verify events appear in the dashboard.
 9. Run the smoke test script (`scripts/smoke_test.sh`, added in slice 0).
@@ -120,7 +120,7 @@ Rollback at any phase: switch mode to Detect (one API call or dashboard toggle),
 Pipeline stages: lint and type check, unit tests, build images, integration tests with Compose, dependency and image vulnerability scan, attack-simulation suite against the demo app, push images with version tags, deploy to staging, manual approval, deploy to production.
 
 - Tag images with the Git tag (`v0.N.0`) and the commit SHA.
-- Deploy with rolling updates: one replica at a time, wait for `/readyz`.
+- Deploy with rolling updates: one replica at a time, wait for `/__ips/readyz`.
 - Never deploy a new model and new code in the same step.
 
 ## 10. Backup, restore, upgrade

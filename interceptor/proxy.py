@@ -1,0 +1,252 @@
+"""Reverse proxy that forwards traffic to the protected app and records each request.
+
+Slice 1 behavior: every request is forwarded unchanged (Learning mode). Events are
+masked and written asynchronously; a logging failure can never break a request.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+from .clientip import is_trusted_peer, parse_trusted, resolve_client_ip
+from .config import Settings
+from .masking import mask_body, mask_cards, mask_headers, mask_query_string
+from .store import Event, EventStore, EventWriter
+
+log = logging.getLogger("aiips.proxy")
+
+RESERVED = "/__ips"
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+}
+_DROP_REQUEST = HOP_BY_HOP | {"content-length", "accept-encoding", "x-request-id"}
+_DROP_RESPONSE = HOP_BY_HOP | {"content-length", "content-encoding"}
+_REQ_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+
+
+async def _read_body(request: Request, limit: int) -> bytes | None:
+    """Read the request body; return None if it exceeds the limit."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def create_app(
+    settings: Settings,
+    upstream: httpx.AsyncClient | None = None,
+    store: EventStore | None = None,
+) -> FastAPI:
+    trusted = parse_trusted(settings.trusted_proxies)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        client = upstream or httpx.AsyncClient(
+            base_url=settings.upstream_url,
+            timeout=settings.upstream_timeout_s,
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
+        )
+        event_store = store or EventStore(settings.events_db_path)
+        writer = EventWriter(event_store, settings.queue_size)
+        await writer.start()
+        app.state.client = client
+        app.state.store = event_store
+        app.state.writer = writer
+        log.info("started mode=%s upstream=%s", settings.mode, settings.upstream_url)
+        if settings.mode != "learning":
+            log.warning(
+                "MODE=%s requested, but blocking is not implemented yet; running as learning",
+                settings.mode,
+            )
+        try:
+            yield
+        finally:
+            await writer.stop()
+            if upstream is None:
+                await client.aclose()
+            if store is None:
+                event_store.close()
+
+    app = FastAPI(
+        title="AI-IPS interceptor",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+
+    @app.get(f"{RESERVED}/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get(f"{RESERVED}/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        upstream_ok = False
+        try:
+            await request.app.state.client.head("/", timeout=2.0)  # any response = reachable
+            upstream_ok = True
+        except httpx.HTTPError:
+            pass
+        store_ok = request.app.state.store.ping()
+        ready = upstream_ok and store_ok
+        return JSONResponse(
+            {"ready": ready, "upstream": upstream_ok, "store": store_ok},
+            status_code=200 if ready else 503,
+        )
+
+    def record(
+        request: Request,
+        req_id: str,
+        client_ip: str,
+        body: bytes,
+        status: int,
+        started: float,
+        upstream_ms: float | None,
+        error: str | None,
+    ) -> None:
+        """Build a masked event and queue it. Never raises."""
+        try:
+            text, truncated = mask_body(
+                body, request.headers.get("content-type"), settings.inspect_bytes
+            )
+            raw_headers = [
+                (k.decode("latin-1"), v.decode("latin-1")) for k, v in request.headers.raw
+            ]
+            request.app.state.writer.submit(
+                Event(
+                    request_id=req_id,
+                    ts=time.time(),
+                    client_ip=client_ip,
+                    method=request.method,
+                    path=mask_cards(request.url.path[:2048]),
+                    query=mask_query_string(request.url.query[:4096]),
+                    headers=mask_headers(raw_headers),
+                    body=text,
+                    body_truncated=truncated,
+                    status=status,
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    upstream_ms=upstream_ms,
+                    mode=settings.mode,
+                    error=error,
+                )
+            )
+        except Exception:  # noqa: BLE001 - fail-open: capture problems must not affect traffic
+            request.app.state.writer.stats.record_errors += 1
+            log.exception("failed to record event request_id=%s", req_id)
+
+    @app.api_route("/{full_path:path}", methods=_METHODS)
+    async def forward(request: Request) -> Response:
+        started = time.perf_counter()
+        path = request.url.path
+        if path == RESERVED or path.startswith(RESERVED + "/"):
+            return PlainTextResponse("Not Found", status_code=404)
+
+        incoming_id = request.headers.get("x-request-id", "")
+        req_id = incoming_id if _REQ_ID_RE.match(incoming_id) else uuid.uuid4().hex
+        peer = request.client.host if request.client else ""
+        peer_trusted = is_trusted_peer(peer, trusted)
+        xff_in = request.headers.get("x-forwarded-for")
+        client_ip = resolve_client_ip(peer, xff_in, trusted)
+
+        body = await _read_body(request, settings.max_body_bytes)
+        if body is None:
+            record(request, req_id, client_ip, b"", 413, started, None, "body too large")
+            return PlainTextResponse(
+                "Request body too large", status_code=413, headers={"x-request-id": req_id}
+            )
+
+        headers = [
+            (k.decode("latin-1"), v.decode("latin-1"))
+            for k, v in request.headers.raw
+            if k.decode("latin-1").lower()
+            not in _DROP_REQUEST | {"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"}
+        ]
+        xfp_in = request.headers.get("x-forwarded-proto", "")
+        headers += [
+            ("accept-encoding", "identity"),
+            ("x-request-id", req_id),
+            ("x-forwarded-for", f"{xff_in}, {peer}" if peer_trusted and xff_in else peer),
+            (
+                "x-forwarded-proto",
+                xfp_in if peer_trusted and xfp_in in ("http", "https") else request.url.scheme,
+            ),
+            (
+                "x-forwarded-host",
+                request.headers.get("x-forwarded-host", "")
+                if peer_trusted and request.headers.get("x-forwarded-host")
+                else request.headers.get("host", ""),
+            ),
+        ]
+
+        raw_path = request.scope.get("raw_path")
+        target = raw_path.decode("latin-1") if raw_path else path
+        # raw_path may start with "//"; keep the path from being read as an authority.
+        if target.startswith("//"):
+            target = "/%2F" + target[2:]
+        qs = request.scope.get("query_string", b"").decode("latin-1")
+        if qs:
+            target = f"{target}?{qs}"
+
+        client: httpx.AsyncClient = request.app.state.client
+        upstream_started = time.perf_counter()
+        try:
+            resp = await client.send(
+                client.build_request(request.method, target, headers=headers, content=body or None)
+            )
+        except httpx.TimeoutException:
+            record(request, req_id, client_ip, body, 504, started, None, "upstream timeout")
+            return PlainTextResponse(
+                "Gateway Timeout", status_code=504, headers={"x-request-id": req_id}
+            )
+        except httpx.HTTPError as exc:
+            record(
+                request,
+                req_id,
+                client_ip,
+                body,
+                502,
+                started,
+                None,
+                f"upstream error: {type(exc).__name__}",
+            )
+            return PlainTextResponse(
+                "Bad Gateway", status_code=502, headers={"x-request-id": req_id}
+            )
+        upstream_ms = (time.perf_counter() - upstream_started) * 1000
+
+        response = Response(content=resp.content, status_code=resp.status_code)
+        for name, value in resp.headers.multi_items():
+            if name.lower() not in _DROP_RESPONSE:
+                response.headers.append(name, value)
+        response.headers["x-request-id"] = req_id
+
+        record(request, req_id, client_ip, body, resp.status_code, started, upstream_ms, None)
+        return response
+
+    return app

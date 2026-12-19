@@ -52,7 +52,7 @@ Measure each stage with timers and export them as metrics. If the total exceeds 
 | Which layer? | L7 (HTTP) load balancer such as HAProxy or Nginx, since you need real client IPs and health checks on HTTP paths. L4 works with PROXY protocol |
 | Algorithm | Least connections, or round robin for uniform requests |
 | Sticky sessions? | Not needed, because proxies are stateless and share Redis |
-| Health checks | `GET /healthz` every few seconds; remove a node after consecutive failures; add it back after consecutive successes |
+| Health checks | `GET /__ips/healthz` every few seconds; remove a node after consecutive failures; add it back after consecutive successes |
 | Real client IP | PROXY protocol or `X-Forwarded-For`, trusted only from the load balancer |
 | Timeouts | Set connect, read, and total timeouts on the load balancer and keep them larger than `SCORE_TIMEOUT_MS` |
 | TLS | Terminate at the load balancer or an edge proxy; re-encrypt internally if the network is not trusted |

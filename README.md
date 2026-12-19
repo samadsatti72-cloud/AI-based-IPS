@@ -2,7 +2,33 @@
 
 An AI-powered security layer that sits in front of a web application, detects attacks with a hybrid of signatures and machine learning, and responds automatically with safe, reversible actions.
 
-**Status:** design phase. All documentation is complete; implementation has not started. Code is built in small vertical slices (see [docs/13-roadmap.md](docs/13-roadmap.md)).
+**Status:** slices 0 and 1 are built (demo app, reverse proxy, masked request capture in Learning mode). Detection and blocking start in slice 2. Progress is tracked in [docs/13-roadmap.md](docs/13-roadmap.md) and [CHANGELOG.md](CHANGELOG.md).
+
+## Quick start
+
+Requires Python 3.11+ (or Docker).
+
+```bash
+# Option A: Docker
+docker compose up --build
+bash scripts/smoke_test.sh
+
+# Option B: no Docker
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+bash scripts/run_local.sh            # demo app on :8001, interceptor on :8080
+EVENTS_CMD="python -m interceptor.events_cli" bash scripts/smoke_test.sh   # in a second terminal
+
+# Run the tests
+pytest
+```
+
+| URL | What it is |
+|---|---|
+| http://127.0.0.1:8001 | Demo app, **unprotected** (deliberately vulnerable, localhost only) |
+| http://127.0.0.1:8080 | Same app **through the interceptor** (requests are captured) |
+
+View captured events: `python -m interceptor.events_cli --limit 10` (Docker: `docker compose exec proxy python -m interceptor.events_cli`).
 
 ## What it does
 
