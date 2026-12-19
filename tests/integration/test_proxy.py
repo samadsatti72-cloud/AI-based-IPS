@@ -1,6 +1,6 @@
 import httpx
 
-from interceptor.masking import MASK
+from common.masking import MASK
 
 
 async def events(app):

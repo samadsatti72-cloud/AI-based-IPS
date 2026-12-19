@@ -26,6 +26,17 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
+def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name, "").strip().lower()
+    if raw == "":
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{name} must be one of 1/0, true/false, yes/no, on/off, got {raw!r}")
+
+
 def _positive_float(env: Mapping[str, str], name: str, default: float) -> float:
     raw = env.get(name)
     if raw is None or raw == "":
@@ -51,6 +62,7 @@ class Settings:
     queue_size: int = 10_000
     host: str = "127.0.0.1"
     port: int = 8080
+    detection_enabled: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -90,4 +102,5 @@ class Settings:
             queue_size=_positive_int(env, "QUEUE_SIZE", 10_000),
             host=env.get("HOST", "127.0.0.1"),
             port=port,
+            detection_enabled=_bool(env, "DETECTION_ENABLED", True),
         )

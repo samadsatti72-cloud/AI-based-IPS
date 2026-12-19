@@ -1,4 +1,4 @@
-from interceptor.masking import (
+from common.masking import (
     MASK,
     MASK_CARD,
     is_sensitive_key,

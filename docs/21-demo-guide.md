@@ -112,8 +112,10 @@ Show real measured numbers: recall, false positive rate, confusion matrix per at
 | `scripts/reset_demo.sh` | Stop, wipe state, reseed, start in Learning mode |
 | `scripts/seed_demo_data.sh` | Load historical events and a baseline model |
 | `scripts/demo_normal_traffic.sh` | Locust normal traffic profile |
-| `scripts/attacks/sqli_login.sh` | SQL injection login bypass against a target URL |
-| `scripts/attacks/xss_probe.sh` | Reflected XSS probe |
+| `scripts/attacks/sqli_login.sh` | SQL injection login bypass against a target URL (**built**) |
+| `scripts/attacks/sqli_union.sh` | UNION-based data leak via search (**built**) |
+| `scripts/attacks/run_all.sh` | Runs every built attack script against one target (**built**) |
+| `scripts/attacks/xss_probe.sh` | Reflected XSS probe (**built**) |
 | `scripts/attacks/path_traversal.sh` | Path traversal probe |
 | `scripts/attacks/bruteforce_login.sh` | Wrong-password loop |
 | `scripts/attacks/flood.sh` | Wrapper around wrk or hey |

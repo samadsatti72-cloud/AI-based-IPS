@@ -2,7 +2,7 @@
 
 An AI-powered security layer that sits in front of a web application, detects attacks with a hybrid of signatures and machine learning, and responds automatically with safe, reversible actions.
 
-**Status:** slices 0 and 1 are built (demo app, reverse proxy, masked request capture in Learning mode). Detection and blocking start in slice 2. Progress is tracked in [docs/13-roadmap.md](docs/13-roadmap.md) and [CHANGELOG.md](CHANGELOG.md).
+**Status:** slices 0 to 2 are built: demo app, reverse proxy, masked request capture, and SQLi/XSS detection with scores, labels and features. Nothing is blocked yet (blocking is slice 4). Progress is tracked in [docs/13-roadmap.md](docs/13-roadmap.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
@@ -27,6 +27,13 @@ pytest
 |---|---|
 | http://127.0.0.1:8001 | Demo app, **unprotected** (deliberately vulnerable, localhost only) |
 | http://127.0.0.1:8080 | Same app **through the interceptor** (requests are captured) |
+
+Try the attacks (they succeed for now, but the interceptor labels them):
+
+```bash
+bash scripts/attacks/run_all.sh http://127.0.0.1:8080
+python -m interceptor.events_cli --attacks
+```
 
 View captured events: `python -m interceptor.events_cli --limit 10` (Docker: `docker compose exec proxy python -m interceptor.events_cli`).
 
@@ -75,6 +82,7 @@ SQL injection, XSS, brute force and credential stuffing, path traversal, command
 | [19 Observability and operations](docs/19-observability-and-operations.md) | Logs, metrics, alerts, runbooks, SLOs |
 | [20 Security hardening](docs/20-security-hardening.md) | Network, proxy, app, container, ML hardening checklist |
 | [21 Demo guide](docs/21-demo-guide.md) | Live demo setup, script, troubleshooting, Q&A |
+| [22 Detection](docs/22-detection.md) | Signatures, normalization, features, limits (slice 2) |
 | [Diagrams](docs/diagrams.md) | Architecture, flow, sequence, ML pipeline, ER (Mermaid) |
 
 Project build rules live in [RULES.md](RULES.md).

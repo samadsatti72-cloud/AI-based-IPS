@@ -33,4 +33,14 @@ sleep 1
 after=$($EVENTS_CMD --count 2>/dev/null | tr -d '\r')
 [ -n "$before" ] && [ -n "$after" ] && [ "$after" -gt "$before" ]; check "new request was captured as an event" $?
 
+# Slice 2: attacks are labeled (not blocked yet)
+a_before=$($EVENTS_CMD --attacks --count 2>/dev/null | tr -d '\r')
+curl -s -o /dev/null -G --data-urlencode "q=' OR '1'='1" "$PROXY/search"
+curl -s -o /dev/null -G --data-urlencode "q=<script>alert(1)</script>" "$PROXY/search"
+sleep 1
+a_after=$($EVENTS_CMD --attacks --count 2>/dev/null | tr -d '\r')
+[ -n "$a_before" ] && [ -n "$a_after" ] && [ $((a_after - a_before)) -ge 2 ]; check "SQLi and XSS requests are labeled as attacks" $?
+code=$(curl -s -o /dev/null -w '%{http_code}' -G --data-urlencode "q=' OR '1'='1" "$PROXY/search")
+[ "$code" = "200" ];                                       check "attacks are not blocked yet (slice 2 only detects)" $?
+
 exit $fail

@@ -17,9 +17,12 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from common.masking import mask_body, mask_cards, mask_headers, mask_query_string
+from detection.engine import Detection, Detector
+from detection.inputs import RequestView
+
 from .clientip import is_trusted_peer, parse_trusted, resolve_client_ip
 from .config import Settings
-from .masking import mask_body, mask_cards, mask_headers, mask_query_string
 from .store import Event, EventStore, EventWriter
 
 log = logging.getLogger("aiips.proxy")
@@ -61,8 +64,10 @@ def create_app(
     settings: Settings,
     upstream: httpx.AsyncClient | None = None,
     store: EventStore | None = None,
+    detector: Detector | None = None,
 ) -> FastAPI:
     trusted = parse_trusted(settings.trusted_proxies)
+    detector = detector or Detector()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -129,6 +134,7 @@ def create_app(
         started: float,
         upstream_ms: float | None,
         error: str | None,
+        detection: Detection | None = None,
     ) -> None:
         """Build a masked event and queue it. Never raises."""
         try:
@@ -154,6 +160,11 @@ def create_app(
                     upstream_ms=upstream_ms,
                     mode=settings.mode,
                     error=error,
+                    score=detection.score if detection else None,
+                    label=detection.label if detection else None,
+                    signals=[sig.as_dict() for sig in detection.signals] if detection else None,
+                    features=detection.features if detection else None,
+                    detect_ms=detection.detect_ms if detection else None,
                 )
             )
         except Exception:  # noqa: BLE001 - fail-open: capture problems must not affect traffic
@@ -213,6 +224,36 @@ def create_app(
         if qs:
             target = f"{target}?{qs}"
 
+        detection: Detection | None = None
+        if settings.detection_enabled:
+            try:
+                detection = detector.inspect(
+                    RequestView(
+                        method=request.method,
+                        raw_path=target.split("?", 1)[0],
+                        raw_query=qs,
+                        headers=tuple(
+                            (k.decode("latin-1"), v.decode("latin-1"))
+                            for k, v in request.headers.raw
+                        ),
+                        body=body,
+                        content_type=request.headers.get("content-type"),
+                    )
+                )
+            except Exception:  # noqa: BLE001 - fail-open: detection problems never block traffic
+                request.app.state.writer.stats.detect_errors += 1
+                log.exception("detection failed request_id=%s", req_id)
+            else:
+                if detection.signals:
+                    log.warning(
+                        "detection request_id=%s client=%s label=%s score=%d rules=%s",
+                        req_id,
+                        client_ip,
+                        detection.label,
+                        detection.score,
+                        sorted({sig.rule_id for sig in detection.signals}),
+                    )
+
         client: httpx.AsyncClient = request.app.state.client
         upstream_started = time.perf_counter()
         try:
@@ -220,7 +261,9 @@ def create_app(
                 client.build_request(request.method, target, headers=headers, content=body or None)
             )
         except httpx.TimeoutException:
-            record(request, req_id, client_ip, body, 504, started, None, "upstream timeout")
+            record(
+                request, req_id, client_ip, body, 504, started, None, "upstream timeout", detection
+            )
             return PlainTextResponse(
                 "Gateway Timeout", status_code=504, headers={"x-request-id": req_id}
             )
@@ -246,7 +289,17 @@ def create_app(
                 response.headers.append(name, value)
         response.headers["x-request-id"] = req_id
 
-        record(request, req_id, client_ip, body, resp.status_code, started, upstream_ms, None)
+        record(
+            request,
+            req_id,
+            client_ip,
+            body,
+            resp.status_code,
+            started,
+            upstream_ms,
+            None,
+            detection,
+        )
         return response
 
     return app

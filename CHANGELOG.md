@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2.0 - Slice 2: detection (labels only, no blocking)
+
+### Added
+- `detection/` package: input extraction (path, query, form, JSON, cookies, selected headers), normalization (multi-layer URL decoding, HTML entities, Unicode, SQL comments), 23 signature rules for SQL injection and XSS, 22 numeric features, and a `Detector` that returns a score, a label, signals, and features. See docs/22-detection.md.
+- Events now store `score`, `label`, `signals`, `features`, `detect_ms` (schema v2, additive migration from v1, tested).
+- `DETECTION_ENABLED` kill switch. Detection is fail-open and never changes what the client receives.
+- `scripts/attacks/`: `sqli_login.sh`, `sqli_union.sh`, `xss_probe.sh`, `run_all.sh` with a guard that refuses non-local targets.
+- `interceptor.events_cli --attacks` and verdicts in the event listing.
+- Tests: 199 passing plus 6 expected failures that document known signature gaps.
+
+### Changed
+- `masking` moved from `interceptor/` to the shared `common/` package so `detection/` does not depend on `interceptor/`.
+- Detection runs on raw values; masking is applied only to what is stored.
+- `smoke_test.sh` also checks that attacks are labeled and not yet blocked.
+
+### Known limits
+- Detection only labels. Nothing is blocked in any mode until slice 4.
+- Signatures miss some evasions (see docs/22-detection.md); the ML layer in slice 3 is meant to cover them.
+
 ## v0.1.0 - Slices 0 and 1
 
 ### Added

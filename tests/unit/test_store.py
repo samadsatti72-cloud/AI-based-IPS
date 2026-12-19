@@ -82,3 +82,40 @@ async def test_write_failure_is_counted_not_raised():
     await writer.drain()
     assert writer.stats.errors == 1 and writer.stats.dropped == 1
     await writer.stop()
+
+
+def test_migration_from_v1_keeps_old_rows_and_adds_columns(tmp_path):
+    path = str(tmp_path / "old.sqlite3")
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL,
+        ts REAL NOT NULL, client_ip TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL,
+        query TEXT NOT NULL, headers TEXT NOT NULL, body TEXT NOT NULL,
+        body_truncated INTEGER NOT NULL, status INTEGER NOT NULL, latency_ms REAL NOT NULL,
+        upstream_ms REAL, mode TEXT NOT NULL, error TEXT);
+        INSERT INTO events (request_id, ts, client_ip, method, path, query, headers, body,
+          body_truncated, status, latency_ms, mode)
+          VALUES ('old-request-1', 1.0, '1.1.1.1', 'GET', '/', '', '{}', '', 0, 200, 1.0, 'learning');
+        PRAGMA user_version=1;"""
+    )
+    conn.commit()
+    conn.close()
+
+    store = EventStore(path)
+    old = store.recent(1)[0]
+    assert old["request_id"] == "old-request-1" and old["label"] is None and old["score"] is None
+    store.insert_many(
+        [
+            make_event(
+                2,
+                score=90,
+                label="sqli",
+                signals=[{"rule": "SQLI-001"}],
+                features={"entropy": 1.0},
+                detect_ms=0.4,
+            )
+        ]
+    )
+    new = store.recent(1)[0]
+    assert new["label"] == "sqli" and new["score"] == 90 and new["detect_ms"] == 0.4
+    assert store._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

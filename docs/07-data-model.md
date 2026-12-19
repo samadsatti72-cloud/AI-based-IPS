@@ -2,7 +2,7 @@
 
 | Entity | Key fields |
 |---|---|
-| Event | id, timestamp, client_ip, method, path, masked_payload, features (JSON), score, predicted_label, model_version, action_taken |
+| Event | id, request_id, ts, client_ip, method, path, query, headers (masked), body (masked), body_truncated, status, latency_ms, upstream_ms, mode, error, **score, label, signals (JSON), features (JSON), detect_ms** (schema v2). Planned: model_version, action_taken |
 | ClientProfile | ip, first_seen, request_count, risk_score, last_action, country, asn |
 | Block | id, target (IP/session/account), reason, event_id, created_at, expires_at, created_by (system or admin), status |
 | Allowlist | id, type, value, note, created_by |

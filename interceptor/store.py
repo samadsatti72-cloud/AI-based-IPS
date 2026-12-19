@@ -15,7 +15,7 @@ from .errors import StoreError
 
 log = logging.getLogger("aiips.store")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE events (
@@ -33,10 +33,26 @@ CREATE TABLE events (
     latency_ms REAL NOT NULL,
     upstream_ms REAL,
     mode TEXT NOT NULL,
-    error TEXT
+    error TEXT,
+    score INTEGER,
+    label TEXT,
+    signals TEXT,
+    features TEXT,
+    detect_ms REAL
 );
 CREATE INDEX idx_events_ts ON events (ts);
 CREATE INDEX idx_events_client_ip ON events (client_ip);
+CREATE INDEX idx_events_label ON events (label);
+"""
+
+# Migrations are additive so that the previous version keeps working during a rolling upgrade.
+_MIGRATION_1_TO_2 = """
+ALTER TABLE events ADD COLUMN score INTEGER;
+ALTER TABLE events ADD COLUMN label TEXT;
+ALTER TABLE events ADD COLUMN signals TEXT;
+ALTER TABLE events ADD COLUMN features TEXT;
+ALTER TABLE events ADD COLUMN detect_ms REAL;
+CREATE INDEX idx_events_label ON events (label);
 """
 
 
@@ -56,6 +72,11 @@ class Event:
     mode: str
     upstream_ms: float | None = None
     error: str | None = None
+    score: int | None = None
+    label: str | None = None
+    signals: list[dict[str, Any]] | None = None
+    features: dict[str, float] | None = None
+    detect_ms: float | None = None
 
     def to_row(self) -> dict[str, Any]:
         return {
@@ -73,6 +94,11 @@ class Event:
             "upstream_ms": self.upstream_ms,
             "mode": self.mode,
             "error": self.error,
+            "score": self.score,
+            "label": self.label,
+            "signals": None if self.signals is None else json.dumps(self.signals),
+            "features": None if self.features is None else json.dumps(self.features),
+            "detect_ms": self.detect_ms,
         }
 
 
@@ -96,14 +122,20 @@ class EventStore:
                 )
             if version == 0:
                 self._conn.executescript(_SCHEMA)
-                self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-                self._conn.commit()
+            elif version == 1:
+                self._conn.executescript(_MIGRATION_1_TO_2)
+            else:
+                return
+            self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self._conn.commit()
 
     def insert_many(self, events: list[Event]) -> None:
         sql = """INSERT INTO events (request_id, ts, client_ip, method, path, query, headers,
-            body, body_truncated, status, latency_ms, upstream_ms, mode, error) VALUES
+            body, body_truncated, status, latency_ms, upstream_ms, mode, error,
+            score, label, signals, features, detect_ms) VALUES
             (:request_id, :ts, :client_ip, :method, :path, :query, :headers, :body,
-             :body_truncated, :status, :latency_ms, :upstream_ms, :mode, :error)"""
+             :body_truncated, :status, :latency_ms, :upstream_ms, :mode, :error,
+             :score, :label, :signals, :features, :detect_ms)"""
         with self._lock, self._conn:
             self._conn.executemany(sql, [e.to_row() for e in events])
 
@@ -137,6 +169,7 @@ class WriterStats:
     dropped: int = 0
     errors: int = 0
     record_errors: int = field(default=0)
+    detect_errors: int = field(default=0)
 
 
 class EventWriter:

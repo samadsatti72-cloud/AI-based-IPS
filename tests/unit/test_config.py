@@ -21,6 +21,7 @@ def test_defaults():
         {"UPSTREAM_URL": "http://x", "MAX_BODY_BYTES": "0"},
         {"UPSTREAM_URL": "http://x", "UPSTREAM_TIMEOUT_S": "abc"},
         {"UPSTREAM_URL": "http://x", "PORT": "70000"},
+        {"UPSTREAM_URL": "http://x", "DETECTION_ENABLED": "maybe"},
     ],
 )
 def test_invalid_config_is_rejected(env):
@@ -33,3 +34,14 @@ def test_trusted_proxies_parsed():
         {"UPSTREAM_URL": "http://x", "TRUSTED_PROXIES": "10.0.0.0/8, 192.168.1.1"}
     )
     assert s.trusted_proxies == ("10.0.0.0/8", "192.168.1.1")
+
+
+def test_detection_flag():
+    assert Settings.from_env({"UPSTREAM_URL": "http://x"}).detection_enabled is True
+    for off in ("0", "false", "No", "OFF"):
+        assert (
+            Settings.from_env(
+                {"UPSTREAM_URL": "http://x", "DETECTION_ENABLED": off}
+            ).detection_enabled
+            is False
+        )
