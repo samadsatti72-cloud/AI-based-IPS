@@ -1,0 +1,28 @@
+# Example HAProxy config for several AI-IPS proxy nodes (reference only).
+global
+    maxconn 20000
+    log stdout format raw local0
+
+defaults
+    mode http
+    log global
+    option httplog
+    option forwardfor
+    timeout connect 3s
+    timeout client  30s
+    timeout server  30s
+    retries 2
+
+frontend https_in
+    bind *:443 ssl crt /etc/haproxy/certs/site.pem
+    http-request set-header X-Forwarded-Proto https
+    default_backend ips_nodes
+
+backend ips_nodes
+    balance leastconn
+    option httpchk GET /readyz
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 maxconn 2000
+    server ips1 10.0.0.11:8080 check
+    server ips2 10.0.0.12:8080 check
+    server ips3 10.0.0.13:8080 check

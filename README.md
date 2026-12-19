@@ -43,6 +43,12 @@ SQL injection, XSS, brute force and credential stuffing, path traversal, command
 | [13 Roadmap](docs/13-roadmap.md) | Vertical slices with done criteria |
 | [14 Risks](docs/14-risks.md) | Risks and mitigations |
 | [15 Open questions](docs/15-open-questions.md) | Decisions still needed |
+| [16 Deployment](docs/16-deployment.md) | Environments, topologies, load balancer, cutover, CI/CD, backup |
+| [17 Performance and scalability](docs/17-performance-and-scalability.md) | Latency budget, optimization, load balancing, benchmarking |
+| [18 Reliability and error handling](docs/18-reliability-and-error-handling.md) | Failure modes, breakers, degradation, chaos checklist |
+| [19 Observability and operations](docs/19-observability-and-operations.md) | Logs, metrics, alerts, runbooks, SLOs |
+| [20 Security hardening](docs/20-security-hardening.md) | Network, proxy, app, container, ML hardening checklist |
+| [21 Demo guide](docs/21-demo-guide.md) | Live demo setup, script, troubleshooting, Q&A |
 | [Diagrams](docs/diagrams.md) | Architecture, flow, sequence, ML pipeline, ER (Mermaid) |
 
 Project build rules live in [RULES.md](RULES.md).
