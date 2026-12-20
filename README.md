@@ -2,7 +2,7 @@
 
 An AI-powered security layer that sits in front of a web application, detects attacks with a hybrid of signatures and machine learning, and responds automatically with safe, reversible actions.
 
-**Status:** slices 0 to 2 are built: demo app, reverse proxy, masked request capture, and SQLi/XSS detection with scores, labels and features. Nothing is blocked yet (blocking is slice 4). Progress is tracked in [docs/13-roadmap.md](docs/13-roadmap.md) and [CHANGELOG.md](CHANGELOG.md).
+**Status:** slices 0 to 2 and 4 are built: demo app, reverse proxy, masked request capture, SQLi/XSS detection, and **Prevent mode** (blocking, temporary IP bans, allowlists, circuit breaker). The ML model (slice 3), behavioral detection (5), dashboard (6) and the rest are still to do. Progress is tracked in [docs/13-roadmap.md](docs/13-roadmap.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
@@ -28,10 +28,14 @@ pytest
 | http://127.0.0.1:8001 | Demo app, **unprotected** (deliberately vulnerable, localhost only) |
 | http://127.0.0.1:8080 | Same app **through the interceptor** (requests are captured) |
 
-Try the attacks (they succeed for now, but the interceptor labels them):
+Try the attacks. In the default Learning mode they succeed but are labeled; with `MODE=prevent` they are blocked:
 
 ```bash
-bash scripts/attacks/run_all.sh http://127.0.0.1:8080
+MODE=prevent bash scripts/run_local.sh      # terminal 1 (Docker: see docs/23)
+bash scripts/attacks/run_all.sh http://127.0.0.1:8001   # unprotected: SUCCEEDED
+bash scripts/attacks/run_all.sh http://127.0.0.1:8080   # protected:   BLOCKED
+python -m interceptor.blocks_cli list                   # the attacker is banned
+python -m interceptor.blocks_cli unban --all
 python -m interceptor.events_cli --attacks
 ```
 
@@ -83,6 +87,7 @@ SQL injection, XSS, brute force and credential stuffing, path traversal, command
 | [20 Security hardening](docs/20-security-hardening.md) | Network, proxy, app, container, ML hardening checklist |
 | [21 Demo guide](docs/21-demo-guide.md) | Live demo setup, script, troubleshooting, Q&A |
 | [22 Detection](docs/22-detection.md) | Signatures, normalization, features, limits (slice 2) |
+| [23 Response engine](docs/23-response-engine-implementation.md) | Prevent mode, bans, allowlist, circuit breaker (slice 4) |
 | [Diagrams](docs/diagrams.md) | Architecture, flow, sequence, ML pipeline, ER (Mermaid) |
 
 Project build rules live in [RULES.md](RULES.md).

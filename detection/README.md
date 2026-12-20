@@ -1,3 +1,7 @@
 # detection
 
-Placeholder. Implementation starts when the project owner says "build". See ../docs/13-roadmap.md for the slice that covers this module and ../RULES.md for constraints.
+Turns a request into a score, a label, signals, and features (slice 2). No dependency on `interceptor/`.
+
+Pipeline: `inputs.py` (where attacks hide) → `normalize.py` (decode, unify) → `signatures.py` (23 rules) → `features.py` (22 numeric features) → `engine.py` (`Detector`).
+
+Details, rule catalog, and known gaps: docs/22-detection.md.

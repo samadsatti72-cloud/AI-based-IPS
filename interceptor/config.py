@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from response.policy import Policy
+
 from .clientip import parse_trusted
 from .errors import ConfigError
 
@@ -63,6 +65,18 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
     detection_enabled: bool = True
+    flag_score: int = 31
+    block_score: int = 81
+    long_ban_score: int = 96
+    ban_seconds: int = 900
+    long_ban_seconds: int = 86_400
+    repeat_strikes: int = 3
+    strike_window_s: int = 3600
+    allowlist_ips: tuple[str, ...] = ()
+    allowlist_paths: tuple[str, ...] = ()
+    breaker_max_blocks_per_min: int = 50
+    breaker_cooldown_s: int = 300
+    block_sync_s: int = 5
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -87,11 +101,22 @@ class Settings:
         except ValueError as exc:
             raise ConfigError(f"TRUSTED_PROXIES contains an invalid address: {exc}") from exc
 
+        allow_ips = tuple(p.strip() for p in env.get("ALLOWLIST_IPS", "").split(",") if p.strip())
+        try:
+            parse_trusted(allow_ips)
+        except ValueError as exc:
+            raise ConfigError(f"ALLOWLIST_IPS contains an invalid address: {exc}") from exc
+        allow_paths = tuple(
+            p.strip() for p in env.get("ALLOWLIST_PATHS", "").split(",") if p.strip()
+        )
+        if any(not p.startswith("/") for p in allow_paths):
+            raise ConfigError("ALLOWLIST_PATHS entries must start with /")
+
         port = _positive_int(env, "PORT", 8080)
         if port > 65535:
             raise ConfigError(f"PORT must be 65535 or lower, got {port}")
 
-        return cls(
+        cfg = cls(
             upstream_url=upstream.rstrip("/"),
             mode=mode,
             events_db_path=env.get("EVENTS_DB_PATH", "data/events.sqlite3"),
@@ -103,4 +128,34 @@ class Settings:
             host=env.get("HOST", "127.0.0.1"),
             port=port,
             detection_enabled=_bool(env, "DETECTION_ENABLED", True),
+            flag_score=_positive_int(env, "FLAG_SCORE", 31),
+            block_score=_positive_int(env, "BLOCK_SCORE", 81),
+            long_ban_score=_positive_int(env, "LONG_BAN_SCORE", 96),
+            ban_seconds=_positive_int(env, "BAN_SECONDS", 900),
+            long_ban_seconds=_positive_int(env, "LONG_BAN_SECONDS", 86_400),
+            repeat_strikes=_positive_int(env, "REPEAT_STRIKES", 3),
+            strike_window_s=_positive_int(env, "STRIKE_WINDOW_S", 3600),
+            allowlist_ips=allow_ips,
+            allowlist_paths=allow_paths,
+            breaker_max_blocks_per_min=_positive_int(env, "BREAKER_MAX_BLOCKS_PER_MIN", 50),
+            breaker_cooldown_s=_positive_int(env, "BREAKER_COOLDOWN_S", 300),
+            block_sync_s=_positive_int(env, "BLOCK_SYNC_S", 5),
+        )
+        try:
+            cfg.policy()
+        except ValueError as exc:
+            raise ConfigError(f"invalid response policy: {exc}") from exc
+        return cfg
+
+    def policy(self) -> Policy:
+        return Policy(
+            flag_score=self.flag_score,
+            block_score=self.block_score,
+            long_ban_score=self.long_ban_score,
+            ban_seconds=self.ban_seconds,
+            long_ban_seconds=self.long_ban_seconds,
+            repeat_strikes=self.repeat_strikes,
+            strike_window_s=self.strike_window_s,
+            breaker_max_blocks_per_min=self.breaker_max_blocks_per_min,
+            breaker_cooldown_s=self.breaker_cooldown_s,
         )

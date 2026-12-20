@@ -62,12 +62,12 @@ Each step lists the action, the expected result, and what to say.
 - Say: "Without protection, both attacks work."
 
 ### Step 3: Detect mode (2 min)
-- Action: set mode to Detect in the dashboard. Run the same scripts against `:8080`.
+- Action: run the interceptor in Detect mode (restart with `MODE=detect`; the dashboard toggle arrives in slice 6). Run `bash scripts/attacks/run_all.sh http://127.0.0.1:8080`.
 - Expect: attacks still reach the app, but alerts appear with attack type, score, and top contributing features.
 - Say: "In Detect mode the system alerts and explains, but does not block."
 
 ### Step 4: Prevent mode (2 min)
-- Action: switch to Prevent. Run the same scripts again against `:8080`.
+- Action: restart with `MODE=prevent` (Docker: `docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build`). Run the same attack scripts again against `:8080`. Show `python -m interceptor.blocks_cli list`.
 - Expect: terminal prints `403 Forbidden`; dashboard shows the block, a 15-minute IP ban, and counters increasing.
 - Say: "Now the same attack is stopped automatically, and the evidence is stored."
 
@@ -87,7 +87,7 @@ Each step lists the action, the expected result, and what to say.
 - Say: "The IPS absorbs the flood so the application does not have to."
 
 ### Step 8: Human control (1 min)
-- Action: unblock the attacker IP in the dashboard; mark one alert as a false positive; add an allowlist entry.
+- Action: `python -m interceptor.blocks_cli unban --all` (dashboard button arrives in slice 6); then show an allowlisted address passing the same attack (`ALLOWLIST_IPS`). Labeling false positives arrives in slice 7.
 - Expect: block disappears; label is recorded; allowlisted client passes.
 - Say: "Every automatic action is reversible. Analysts stay in control."
 

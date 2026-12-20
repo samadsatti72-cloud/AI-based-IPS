@@ -1,4 +1,4 @@
-# Slice 0 and 1: demo app + interceptor. More services arrive with later slices.
+# Demo app + interceptor (slices 0 to 4). More services arrive with later slices.
 # Ports are bound to 127.0.0.1 on purpose. Change only if you understand the exposure.
 services:
   demo-app:
@@ -28,6 +28,11 @@ services:
       HOST: 0.0.0.0
       PORT: "8080"
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      BAN_SECONDS: ${BAN_SECONDS:-900}
+      LONG_BAN_SECONDS: ${LONG_BAN_SECONDS:-86400}
+      BLOCK_SYNC_S: ${BLOCK_SYNC_S:-5}
+      ALLOWLIST_IPS: ${ALLOWLIST_IPS:-}
+      ALLOWLIST_PATHS: ${ALLOWLIST_PATHS:-}
     ports:
       - "127.0.0.1:8080:8080"          # PROTECTED side of the demo, localhost only
     volumes:

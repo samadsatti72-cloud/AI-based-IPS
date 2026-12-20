@@ -39,7 +39,10 @@ def main(argv: list[str] | None = None) -> int:
                 query = f"?{row['query']}" if row["query"] else ""
                 verdict = ""
                 if row["label"] and row["label"] != "normal":
-                    verdict = f"  [{row['label']} score={row['score']}]"
+                    verdict = f"  [{row['label']} score={row['score']}"
+                    verdict += f" {row['action']}]" if row["action"] else "]"
+                elif row["action"] == "banned":
+                    verdict = "  [banned client]"
                 print(
                     f"{when} {row['client_ip']:<15} {row['method']:<6} {row['path']}{query} "
                     f"-> {row['status']} ({row['latency_ms']:.1f} ms){verdict}"

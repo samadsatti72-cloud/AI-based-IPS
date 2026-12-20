@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.3.0 - Slice 4: Prevent mode (blocking)
+
+### Added
+- `response/` package: `Policy` (thresholds and durations), `Allowlist` (IPs, CIDRs, safe path prefixes), `BlockList` (in-memory lookups, persisted bans, sync from outside), `CircuitBreaker`, and `ResponseEngine`.
+- `MODE=prevent`: attacks scoring 81 or more get `403` and the client IP is banned (15 minutes; 24 hours for score 96+ or the third ban within an hour). Banned clients are rejected before the body is read or inspected.
+- Learning and Detect modes record `would-block` so Prevent mode can be rehearsed on real traffic.
+- Circuit breaker pauses enforcement after a spike of blocks. Allowlists never get blocked. Path allowlists refuse traversal tricks.
+- Schema v3: `events.action` and a `blocks` table (additive migration, tested from v1 and v2).
+- `python -m interceptor.blocks_cli` (list, ban, unban, unban --all). A running interceptor picks changes up within `BLOCK_SYNC_S`.
+- `docker-compose.demo.yml` (Prevent mode, short bans), new environment variables in `.env.example`, `docs/23-response-engine-implementation.md`.
+- 59 new tests (258 passing plus 6 expected failures in total). The smoke test now has a Prevent-mode variant (`EXPECT_MODE=prevent`).
+
+### Fixed
+- Events for upstream failures (502) lost their detection result.
+
+### Known limits
+- IP bans only; no challenge, rate limit, account lock, or firewall integration yet (slice 5 onward).
+- Strike counters are in memory. Several replicas learn about bans through a database sync every few seconds.
+- Behind a load balancer, set `TRUSTED_PROXIES` and `ALLOWLIST_IPS` before enabling Prevent mode (see docs/23).
+
 ## v0.2.0 - Slice 2: detection (labels only, no blocking)
 
 ### Added

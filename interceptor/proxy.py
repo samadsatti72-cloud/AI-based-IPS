@@ -1,11 +1,14 @@
-"""Reverse proxy that forwards traffic to the protected app and records each request.
+"""Reverse proxy that forwards traffic to the protected app, records each request, and (in
+Prevent mode) rejects attacks.
 
-Slice 1 behavior: every request is forwarded unchanged (Learning mode). Events are
-masked and written asynchronously; a logging failure can never break a request.
+Learning and Detect modes forward everything and only record what Prevent mode would have
+done ("would-block"). Events are masked and written asynchronously; a logging or detection
+failure can never break a request.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -20,6 +23,9 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from common.masking import mask_body, mask_cards, mask_headers, mask_query_string
 from detection.engine import Detection, Detector
 from detection.inputs import RequestView
+from response.allowlist import Allowlist
+from response.blocklist import Block, BlockList
+from response.engine import Decision, ResponseEngine
 
 from .clientip import is_trusted_peer, parse_trusted, resolve_client_ip
 from .config import Settings
@@ -65,6 +71,7 @@ def create_app(
     upstream: httpx.AsyncClient | None = None,
     store: EventStore | None = None,
     detector: Detector | None = None,
+    engine: ResponseEngine | None = None,
 ) -> FastAPI:
     trusted = parse_trusted(settings.trusted_proxies)
     detector = detector or Detector()
@@ -83,20 +90,45 @@ def create_app(
         app.state.client = client
         app.state.store = event_store
         app.state.writer = writer
+        response_engine = engine or ResponseEngine(
+            settings.policy(),
+            Allowlist(parse_trusted(settings.allowlist_ips), settings.allowlist_paths),
+            BlockList(repo=event_store),
+        )
+        app.state.engine = response_engine
+        try:
+            await asyncio.to_thread(response_engine.blocklist.refresh)
+        except Exception:  # noqa: BLE001 - start without persisted bans rather than not at all
+            log.exception("could not load persisted bans")
+        sync_task = asyncio.create_task(_sync_bans(response_engine.blocklist))
         log.info("started mode=%s upstream=%s", settings.mode, settings.upstream_url)
-        if settings.mode != "learning":
-            log.warning(
-                "MODE=%s requested, but blocking is not implemented yet; running as learning",
-                settings.mode,
-            )
+        if settings.mode == "prevent":
+            log.warning("PREVENT mode: attacks get 403 and the client IP is banned for a while")
+            if not settings.trusted_proxies:
+                log.warning(
+                    "TRUSTED_PROXIES is empty. If this proxy sits behind a load balancer or CDN, "
+                    "every visitor shares one address and one attack would ban them all. "
+                    "Set TRUSTED_PROXIES and put admin and monitoring IPs in ALLOWLIST_IPS."
+                )
         try:
             yield
         finally:
+            sync_task.cancel()
+            await asyncio.gather(sync_task, return_exceptions=True)
             await writer.stop()
             if upstream is None:
                 await client.aclose()
             if store is None:
                 event_store.close()
+
+    async def _sync_bans(blocklist: BlockList) -> None:
+        """Pick up bans lifted or added from outside this process (CLI, later the dashboard)."""
+        while True:
+            await asyncio.sleep(settings.block_sync_s)
+            try:
+                await asyncio.to_thread(blocklist.refresh)
+            except Exception:  # noqa: BLE001
+                log.exception("ban sync failed")
 
     app = FastAPI(
         title="AI-IPS interceptor",
@@ -125,6 +157,30 @@ def create_app(
             status_code=200 if ready else 503,
         )
 
+    def _forbidden(req_id: str) -> Response:
+        # Deliberately generic: no score, rule, or ban details for the client.
+        return PlainTextResponse(
+            "Forbidden",
+            status_code=403,
+            headers={"x-request-id": req_id, "cache-control": "no-store"},
+        )
+
+    async def _persist_ban(request: Request, block: Block) -> None:
+        stats = request.app.state.writer.stats
+        stats.blocks += 1
+        log.warning(
+            "BLOCK client=%s request_id=%s reason=%s banned_for=%ds",
+            block.target,
+            block.request_id,
+            block.reason,
+            int(block.expires_at - block.created_at),
+        )
+        try:
+            await asyncio.to_thread(request.app.state.engine.blocklist.persist, block)
+        except Exception:  # noqa: BLE001 - the ban stays active in memory
+            stats.persist_errors += 1
+            log.exception("could not persist ban for %s", block.target)
+
     def record(
         request: Request,
         req_id: str,
@@ -135,6 +191,7 @@ def create_app(
         upstream_ms: float | None,
         error: str | None,
         detection: Detection | None = None,
+        action: str | None = None,
     ) -> None:
         """Build a masked event and queue it. Never raises."""
         try:
@@ -165,6 +222,7 @@ def create_app(
                     signals=[sig.as_dict() for sig in detection.signals] if detection else None,
                     features=detection.features if detection else None,
                     detect_ms=detection.detect_ms if detection else None,
+                    action=action,
                 )
             )
         except Exception:  # noqa: BLE001 - fail-open: capture problems must not affect traffic
@@ -184,6 +242,14 @@ def create_app(
         peer_trusted = is_trusted_peer(peer, trusted)
         xff_in = request.headers.get("x-forwarded-for")
         client_ip = resolve_client_ip(peer, xff_in, trusted)
+        raw_bytes = request.scope.get("raw_path")
+        raw_only = raw_bytes.decode("latin-1") if raw_bytes else path
+        eng: ResponseEngine = request.app.state.engine
+
+        banned = eng.pre_check(client_ip, raw_only, settings.mode)
+        if banned is not None:  # known bad client: no body read, no inspection
+            record(request, req_id, client_ip, b"", 403, started, None, None, None, "banned")
+            return _forbidden(req_id)
 
         body = await _read_body(request, settings.max_body_bytes)
         if body is None:
@@ -254,6 +320,24 @@ def create_app(
                         sorted({sig.rule_id for sig in detection.signals}),
                     )
 
+        decision = Decision("allow")
+        if detection is not None:
+            decision = eng.decide(
+                client_ip,
+                raw_only,
+                settings.mode,
+                detection.score,
+                detection.label,
+                sorted({sig.rule_id for sig in detection.signals}),
+                req_id,
+            )
+            if decision.new_block is not None:
+                await _persist_ban(request, decision.new_block)
+        action = decision.action if detection is not None else None
+        if decision.rejects:
+            record(request, req_id, client_ip, body, 403, started, None, None, detection, action)
+            return _forbidden(req_id)
+
         client: httpx.AsyncClient = request.app.state.client
         upstream_started = time.perf_counter()
         try:
@@ -262,7 +346,16 @@ def create_app(
             )
         except httpx.TimeoutException:
             record(
-                request, req_id, client_ip, body, 504, started, None, "upstream timeout", detection
+                request,
+                req_id,
+                client_ip,
+                body,
+                504,
+                started,
+                None,
+                "upstream timeout",
+                detection,
+                action,
             )
             return PlainTextResponse(
                 "Gateway Timeout", status_code=504, headers={"x-request-id": req_id}
@@ -277,6 +370,8 @@ def create_app(
                 started,
                 None,
                 f"upstream error: {type(exc).__name__}",
+                detection,
+                action,
             )
             return PlainTextResponse(
                 "Bad Gateway", status_code=502, headers={"x-request-id": req_id}
@@ -299,6 +394,7 @@ def create_app(
             upstream_ms,
             None,
             detection,
+            action,
         )
         return response
 

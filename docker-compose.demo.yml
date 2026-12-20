@@ -1,0 +1,12 @@
+# Demo overrides: Prevent mode with short bans so a presenter is never locked out for long.
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+# On Docker Desktop your browser and your attack scripts reach the proxy from the SAME address
+# (the Docker gateway), so an attack also bans your browser. Lift it with:
+#   docker compose exec proxy python -m interceptor.blocks_cli unban --all
+services:
+  proxy:
+    environment:
+      MODE: prevent
+      BAN_SECONDS: "60"
+      LONG_BAN_SECONDS: "120"
+      BLOCK_SYNC_S: "2"

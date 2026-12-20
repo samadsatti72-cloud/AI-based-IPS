@@ -94,11 +94,12 @@ async def test_detector_crash_does_not_break_traffic(make_proxy):
     await upstream.aclose()
 
 
-async def test_modes_other_than_learning_still_do_not_block(make_proxy):
-    client, app = await make_proxy(mode="prevent")
+async def test_detect_mode_records_but_does_not_block(make_proxy):
+    client, app = await make_proxy(mode="detect")
     r = await client.get("/search?q=%27%20OR%20%271%27%3D%271")
-    assert r.status_code == 200  # blocking arrives in slice 4
-    assert (await last_event(app))["label"] == "sqli"
+    assert r.status_code == 200  # only Prevent mode blocks
+    ev = await last_event(app)
+    assert ev["label"] == "sqli" and ev["action"] == "would-block"
 
 
 async def test_oversized_body_is_not_inspected_but_recorded(make_proxy):

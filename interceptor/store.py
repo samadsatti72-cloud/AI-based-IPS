@@ -11,11 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from response.blocklist import Block
+
 from .errors import StoreError
 
 log = logging.getLogger("aiips.store")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE events (
@@ -38,11 +40,24 @@ CREATE TABLE events (
     label TEXT,
     signals TEXT,
     features TEXT,
-    detect_ms REAL
+    detect_ms REAL,
+    action TEXT
 );
 CREATE INDEX idx_events_ts ON events (ts);
 CREATE INDEX idx_events_client_ip ON events (client_ip);
 CREATE INDEX idx_events_label ON events (label);
+CREATE TABLE blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    created_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX idx_blocks_active ON blocks (status, expires_at);
 """
 
 # Migrations are additive so that the previous version keeps working during a rolling upgrade.
@@ -53,6 +68,22 @@ ALTER TABLE events ADD COLUMN signals TEXT;
 ALTER TABLE events ADD COLUMN features TEXT;
 ALTER TABLE events ADD COLUMN detect_ms REAL;
 CREATE INDEX idx_events_label ON events (label);
+"""
+
+_MIGRATION_2_TO_3 = """
+ALTER TABLE events ADD COLUMN action TEXT;
+CREATE TABLE blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    created_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX idx_blocks_active ON blocks (status, expires_at);
 """
 
 
@@ -77,6 +108,7 @@ class Event:
     signals: list[dict[str, Any]] | None = None
     features: dict[str, float] | None = None
     detect_ms: float | None = None
+    action: str | None = None
 
     def to_row(self) -> dict[str, Any]:
         return {
@@ -99,6 +131,7 @@ class Event:
             "signals": None if self.signals is None else json.dumps(self.signals),
             "features": None if self.features is None else json.dumps(self.features),
             "detect_ms": self.detect_ms,
+            "action": self.action,
         }
 
 
@@ -120,22 +153,26 @@ class EventStore:
                 raise StoreError(
                     f"database schema version {version} is newer than supported {SCHEMA_VERSION}"
                 )
+            if version == SCHEMA_VERSION:
+                return
             if version == 0:
                 self._conn.executescript(_SCHEMA)
-            elif version == 1:
-                self._conn.executescript(_MIGRATION_1_TO_2)
             else:
-                return
+                if version == 1:
+                    self._conn.executescript(_MIGRATION_1_TO_2)
+                    version = 2
+                if version == 2:
+                    self._conn.executescript(_MIGRATION_2_TO_3)
             self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self._conn.commit()
 
     def insert_many(self, events: list[Event]) -> None:
         sql = """INSERT INTO events (request_id, ts, client_ip, method, path, query, headers,
             body, body_truncated, status, latency_ms, upstream_ms, mode, error,
-            score, label, signals, features, detect_ms) VALUES
+            score, label, signals, features, detect_ms, action) VALUES
             (:request_id, :ts, :client_ip, :method, :path, :query, :headers, :body,
              :body_truncated, :status, :latency_ms, :upstream_ms, :mode, :error,
-             :score, :label, :signals, :features, :detect_ms)"""
+             :score, :label, :signals, :features, :detect_ms, :action)"""
         with self._lock, self._conn:
             self._conn.executemany(sql, [e.to_row() for e in events])
 
@@ -149,6 +186,68 @@ class EventStore:
     def count(self) -> int:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+
+    # ---- bans (implements response.blocklist.BlockRepo) ----
+
+    def save_block(self, block: Block) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO blocks (target, reason, score, request_id, created_at, expires_at,"
+                " created_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')",
+                (
+                    block.target,
+                    block.reason,
+                    block.score,
+                    block.request_id,
+                    block.created_at,
+                    block.expires_at,
+                    block.created_by,
+                ),
+            )
+
+    def lift_block(self, target: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE blocks SET status='lifted' WHERE target=? AND status='active'", (target,)
+            )
+
+    def lift_all_blocks(self) -> int:
+        with self._lock, self._conn:
+            cur = self._conn.execute("UPDATE blocks SET status='lifted' WHERE status='active'")
+            return cur.rowcount
+
+    def load_active_blocks(self, now: float) -> list[Block]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM blocks WHERE status='active' AND expires_at > ? ORDER BY id", (now,)
+            ).fetchall()
+        # newest row per target wins
+        latest = {r["target"]: r for r in rows}
+        return [
+            Block(
+                r["target"],
+                r["reason"],
+                r["score"],
+                r["request_id"],
+                r["created_at"],
+                r["expires_at"],
+                r["created_by"],
+                persisted_at=now,
+            )
+            for r in latest.values()
+        ]
+
+    def list_blocks(
+        self, limit: int = 50, only_active: bool = True, now: float = 0.0
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM blocks"
+        args: tuple[Any, ...] = ()
+        if only_active:
+            sql += " WHERE status='active' AND expires_at > ?"
+            args = (now,)
+        with self._lock:
+            rows = self._conn.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def ping(self) -> bool:
         try:
@@ -170,6 +269,8 @@ class WriterStats:
     errors: int = 0
     record_errors: int = field(default=0)
     detect_errors: int = field(default=0)
+    blocks: int = field(default=0)
+    persist_errors: int = field(default=0)
 
 
 class EventWriter:
